@@ -69,6 +69,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
+import os
 import pathlib
 import time
 from typing import Any
@@ -167,10 +168,17 @@ class TrainingConfig:
         Steps between training-loss log lines.
     eval_interval:
         Steps between validation evaluations.
+    checkpoint_interval:
+        Steps between checkpoint writes. Set higher than ``eval_interval`` to
+        checkpoint less frequently than validation.
     eval_iters:
         Number of batches averaged during each evaluation pass.
     checkpoint_dir:
-        Directory to write ``ckpt_step_XXXXXXX.pt`` files.
+        Directory for ``ckpt_step_XXXXXXX.pt`` files.  Relative paths are
+        resolved from the process working directory locally, or from
+        ``BUILDING_LLM_CHECKPOINT_VOLUME`` when that environment variable is
+        set (Docker: ``/app/checkpoints``), so multiple runs can use separate
+        subdirectories on the same named volume.
     device:
         PyTorch device string (``"cuda"``, ``"cpu"``, ``"mps"``).  Falls back
         to CPU when the requested device is unavailable.
@@ -204,6 +212,7 @@ class TrainingConfig:
     # Logging & checkpoints
     log_interval: int
     eval_interval: int
+    checkpoint_interval: int = 5000
     eval_iters: int
     checkpoint_dir: str
     device: str
@@ -214,6 +223,10 @@ class TrainingConfig:
             raise ValueError(
                 f"attention_impl must be one of {allowed!r}; "
                 f"got {self.attention_impl!r}."
+            )
+        if self.checkpoint_interval <= 0:
+            raise ValueError(
+                f"checkpoint_interval must be > 0; got {self.checkpoint_interval}."
             )
 
 
@@ -234,6 +247,40 @@ def load_yaml_config(path: str | pathlib.Path, cls: type) -> Any:
     with open(path, "r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     return dacite.from_dict(data_class=cls, data=raw)
+
+
+def resolve_checkpoint_dir(checkpoint_dir: str) -> pathlib.Path:
+    """Turn *checkpoint_dir* from training config into an absolute path.
+
+    When ``BUILDING_LLM_CHECKPOINT_VOLUME`` is set (see the Docker image), a
+    relative *checkpoint_dir* is interpreted as a subdirectory under that root
+    so all checkpoints stay on the mounted volume.  ``..`` components that
+    escape the root raise :class:`ValueError`.
+
+    When the variable is unset, a relative path is resolved from
+    :func:`os.getcwd` (typical local runs from the project tree).
+
+    An absolute *checkpoint_dir* is returned unchanged (caller is responsible
+    for matching any bind mounts).
+    """
+    raw = pathlib.Path(checkpoint_dir)
+    if raw.is_absolute():
+        return raw
+
+    vol = os.environ.get("BUILDING_LLM_CHECKPOINT_VOLUME")
+    if not vol:
+        return (pathlib.Path.cwd() / raw).resolve()
+
+    root = pathlib.Path(vol).expanduser().resolve()
+    combined = (root / raw).resolve()
+    try:
+        combined.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"checkpoint_dir {checkpoint_dir!r} must resolve inside "
+            f"BUILDING_LLM_CHECKPOINT_VOLUME={root}"
+        ) from exc
+    return combined
 
 
 def _lr_lambda(step: int, warmup_steps: int, max_steps: int) -> float:
@@ -403,8 +450,9 @@ class Trainer:
         self._optimizers, self._schedulers = self._build_optimizers()
         self._loaders = self._build_dataloaders()
 
-        self._ckpt_dir = pathlib.Path(self._cfg.checkpoint_dir)
+        self._ckpt_dir = resolve_checkpoint_dir(self._cfg.checkpoint_dir)
         self._ckpt_dir.mkdir(parents=True, exist_ok=True)
+        log.info("Checkpoint directory: %s", self._ckpt_dir)
 
     # ------------------------------------------------------------------
     # Setup
@@ -550,6 +598,22 @@ class Trainer:
             opt.zero_grad()
 
         step = 0
+        resume_path = self._find_latest_checkpoint_path(self._ckpt_dir)
+        if resume_path is not None:
+            step = self.load_checkpoint(resume_path)
+            log.info(
+                "Resuming from latest checkpoint %s (completed optimizer steps: %d)",
+                resume_path.name,
+                step,
+            )
+            if step >= self._max_steps:
+                log.warning(
+                    "Checkpoint step %d >= max_steps %d (config may have changed); "
+                    "skipping the training loop.",
+                    step,
+                    self._max_steps,
+                )
+
         accum_loss = torch.tensor(0.0, device=self._device)
         accum_steps = 0
         t0 = time.perf_counter()
@@ -621,13 +685,15 @@ class Trainer:
                 accum_steps = 0
                 t0 = time.perf_counter()
 
-            # ---- Validation + checkpoint ------------------------------
+            # ---- Validation -------------------------------------------
             if step % cfg.eval_interval == 0:
                 val = self._evaluate("val", cfg.eval_iters)
                 log.info(
                     "step %7d | VAL  loss %6.4f | ppl %8.2f",
                     step, val["loss"], val["perplexity"],
                 )
+            # ---- Checkpoint ------------------------------------------
+            if step % cfg.checkpoint_interval == 0:
                 self._save_checkpoint(step)
 
         # ---- Final evaluation on all three splits ---------------------
@@ -638,10 +704,29 @@ class Trainer:
                 "Final %-5s | loss %6.4f | perplexity %8.2f",
                 split_name.upper(), metrics["loss"], metrics["perplexity"],
             )
+        self._save_final_model(step)
 
     # ------------------------------------------------------------------
     # Checkpointing
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _find_latest_checkpoint_path(
+            ckpt_dir: pathlib.Path,
+    ) -> pathlib.Path | None:
+        """Return ``ckpt_step_*.pt`` with the highest step number, if any."""
+
+        candidates = list(ckpt_dir.glob("ckpt_step_*.pt"))
+        if not candidates:
+            return None
+
+        def _step(p: pathlib.Path) -> int:
+            try:
+                return int(p.stem.split("_")[-1])
+            except ValueError:
+                return -1
+
+        return max(candidates, key=_step)
 
     def _save_checkpoint(self, step: int) -> None:
         path = self._ckpt_dir / f"ckpt_step_{step:07d}.pt"
@@ -656,6 +741,10 @@ class Trainer:
             },
             path,
         )
+        # Keep only the newest checkpoint to bound disk usage.
+        for old_path in self._ckpt_dir.glob("ckpt_step_*.pt"):
+            if old_path != path:
+                old_path.unlink(missing_ok=True)
         log.info("Checkpoint saved → %s", path)
 
     def load_checkpoint(self, path: str | pathlib.Path) -> int:
@@ -675,3 +764,15 @@ class Trainer:
         self._schedulers[1].load_state_dict(ckpt["adamw_sched_state_dict"])
         log.info("Checkpoint loaded from %s (step %d)", path, ckpt["step"])
         return ckpt["step"]
+
+    def _save_final_model(self, step: int) -> None:
+        """Save final model weights after training completes."""
+        path = self._ckpt_dir / "final_model.pt"
+        torch.save(
+            {
+                "step": step,
+                "model_state_dict": self._model.state_dict(),
+            },
+            path,
+        )
+        log.info("Final model saved → %s", path)

@@ -24,8 +24,9 @@ services:
       # (no longer stores shards — those go to climbmix_data above).
       - hf_cache:/data/huggingface
 
-      # Model checkpoints.  The training config sets checkpoint_dir:
-      # "checkpoints", which resolves to /app/checkpoints inside the container.
+      # Model checkpoints at /app/checkpoints (see BUILDING_LLM_CHECKPOINT_VOLUME
+      # in the image).  training_config.yaml ``checkpoint_dir`` is a subdirectory
+      # under this path (e.g. gpt2_small → /app/checkpoints/gpt2_small).
       - checkpoints:/app/checkpoints
 
     deploy:
@@ -44,7 +45,7 @@ services:
     # docker compose run appends its CLI args to the entrypoint, so:
     #   docker compose run --rm evaluator                          → --latest (default)
     #   docker compose run --rm evaluator --latest --splits val test
-    #   docker compose run --rm evaluator --checkpoint checkpoints/ckpt_step_0001000.pt
+    #   docker compose run --rm evaluator --checkpoint gpt2_small/ckpt_step_0001000.pt
     entrypoint: ["python", "evaluate.py"]
     command: ["--latest"]
 
@@ -84,7 +85,7 @@ services:
     #   docker compose run --rm -it generator --temperature 0.8 --top-k 40
     # Specific checkpoint:
     #   docker compose run --rm -it generator \
-    #       --checkpoint checkpoints/ckpt_step_0001000.pt
+    #       --checkpoint gpt2_small/ckpt_step_0001000.pt
     entrypoint: ["python", "generate.py"]
     command: ["--latest"]
 

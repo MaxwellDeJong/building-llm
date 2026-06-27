@@ -18,15 +18,15 @@ byte on average, so it is a better compressor of the data.
 
 Usage
 -----
-    python evaluate.py --checkpoint checkpoints/ckpt_step_0001000.pt
+    python evaluate.py --checkpoint gpt2_small/ckpt_step_0001000.pt
 
     python evaluate.py \\
-        --checkpoint checkpoints/ckpt_step_0001000.pt \\
+        --checkpoint gpt2_small/ckpt_step_0001000.pt \\
         --splits val test \\
         --device cpu
 
     python evaluate.py \\
-        --checkpoint checkpoints/ckpt_step_0001000.pt \\
+        --checkpoint gpt2_small/ckpt_step_0001000.pt \\
         --train-batches 200
 
 The script reads from the tokenised shard cache produced by training, so no
@@ -305,7 +305,11 @@ def main() -> None:
 
     # Deferred imports so the module-level import of torch is the only hard
     # dependency for --help to work even without PYTHONPATH set.
-    from training.trainer import load_yaml_config, TrainingConfig
+    from training.trainer import (
+        TrainingConfig,
+        load_yaml_config,
+        resolve_checkpoint_dir,
+    )
     from components.gpt_model import GPTModelConfig, GPTModel
     from components import hybrid_flash_multihead_attention
     from tokenization.tokenizer import Tokenizer
@@ -355,7 +359,7 @@ def main() -> None:
 
     if args.latest:
         ckpt_path = _find_latest_checkpoint(
-            pathlib.Path(training_cfg.checkpoint_dir))
+            resolve_checkpoint_dir(training_cfg.checkpoint_dir))
     else:
         ckpt_path = pathlib.Path(args.checkpoint)
         if not ckpt_path.exists():

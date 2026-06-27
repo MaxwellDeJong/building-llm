@@ -5,6 +5,11 @@ Run directly:
 
 Or via Docker:
     docker compose up
+
+If ``ckpt_step_*.pt`` files exist under the resolved checkpoint directory,
+training resumes from the newest checkpoint (model, optimizers, schedulers).
+Relative ``checkpoint_dir`` in YAML joins ``BUILDING_LLM_CHECKPOINT_VOLUME``
+when set (Docker), otherwise the current working directory.
 """
 import logging
 

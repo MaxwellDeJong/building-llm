@@ -63,6 +63,11 @@ flash_block_size: 64
 # ---------------------------------------------------------------------------
 log_interval: 50
 eval_interval: 500
+# Save every 2,000 optimizer steps (4x less frequently than validation).
+checkpoint_interval: 2000
 eval_iters: 100
-checkpoint_dir: checkpoints
+# Run-specific folder.  Under Docker this lives under the checkpoint volume
+# root (/app/checkpoints); use a different name per model size so runs do not
+# clobber each other.  Locally it is resolved from the process working directory.
+checkpoint_dir: gpt2_small
 device: cuda

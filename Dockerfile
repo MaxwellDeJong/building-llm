@@ -29,6 +29,10 @@ ENV PYTHONPATH=/app/src
 # mounted separately via the climbmix_data volume.
 ENV HF_HOME=/data/huggingface
 
+# Named volume ``checkpoints`` is mounted here at runtime.  Relative
+# ``checkpoint_dir`` in training_config.yaml is resolved under this path.
+ENV BUILDING_LLM_CHECKPOINT_VOLUME=/app/checkpoints
+
 # Unbuffered output so log lines appear immediately in `docker logs`.
 ENV PYTHONUNBUFFERED=1
 
