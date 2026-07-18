@@ -1,4 +1,6 @@
 """High-level tokenizer combining vocabulary building, merges, and codec."""
+import os
+import pickle
 from typing import List, Optional, Sequence
 
 from tokenization import text_segment as text_segment_module
@@ -47,3 +49,22 @@ class Tokenizer:
         token_texts = [
             self._vocabulary.get_text(token, raw=False) for token in  tokens]
         return ''.join(token_texts)
+
+    def save(self, path: str) -> None:
+        """Save the tokenizer to disk."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        state_dict = {
+            'vocabulary': self._vocabulary,
+            'token_merges': self._token_merges}
+        with open(path, 'wb') as f:
+            pickle.dump(state_dict, f)
+
+    @classmethod
+    def load(cls, path: str) -> 'Tokenizer':
+        """Load a previously saved tokenizer."""
+        tokenizer = cls()
+        with open(path, 'rb') as f:
+            state_dict = pickle.load(f)
+        tokenizer._vocabulary = state_dict['vocabulary']
+        tokenizer._token_merges = state_dict['token_merges']
+        return tokenizer

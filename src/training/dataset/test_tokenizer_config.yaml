@@ -1,0 +1,8 @@
+train_config:
+  n_train_shards: 1
+  shard_sample_fraction: 0.05
+  shard_max_chars: 10000
+  tokenizer_save_dir: '/home/max/Documents/building-llm/data/tokenizer'
+special_token_chars: []
+end_of_sequence_token_char: "<|endoftext|>"
+vocab_size: 32768
