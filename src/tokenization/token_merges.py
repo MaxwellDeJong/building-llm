@@ -57,7 +57,10 @@ class TokenMerges:
             text_segment: str,
             vocabulary: vocabulary_module.Vocabulary) -> List[int]:
         """Apply BPE merges to encode a text segment into token ids."""
-        tokens = [vocabulary.text_to_token.get(char) for char in text_segment]
+        raw_tokens = [
+            vocabulary.text_to_token.get(char) for char in text_segment]
+        # Silently drop characters not present in the vocabulary.
+        tokens = [token for token in raw_tokens if token is not None]
         additional_merges_possible = True
         while additional_merges_possible and len(tokens) > 1:
             additional_merges_possible = False

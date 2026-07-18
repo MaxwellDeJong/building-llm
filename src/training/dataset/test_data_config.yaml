@@ -1,0 +1,9 @@
+data_source_config:
+  dataset_repo: "karpathy/climbmix-400b-shuffle"
+  local_data_dir: "/home/max/Documents/building-llm/data/shards/"
+  tokenized_data_dir: "/home/max/Documents/building-llm/data/tokenized_shards/"
+  text_column: "text"
+  approx_tokens_per_shard: 50_000_000
+chinchilla_scaling_factor: 20.
+n_val_tokens: 10000
+n_test_tokens: 10000
